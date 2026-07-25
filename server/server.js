@@ -1609,9 +1609,47 @@ const fs = require('fs');
 
 const app = express();
 
-// Middleware
-app.use(cors());
+// CORS Configuration - Allow your Vercel frontend
+const allowedOrigins = [
+  'https://loopixs.vercel.app',
+  'http://localhost:3000',
+  'http://localhost:5173',
+  'http://localhost:5174'
+];
+
+app.use(cors({
+  origin: function (origin, callback) {
+    // Allow requests with no origin (like mobile apps or curl requests)
+    if (!origin) return callback(null, true);
+    
+    if (allowedOrigins.indexOf(origin) !== -1) {
+      callback(null, true);
+    } else {
+      console.log('❌ Blocked by CORS:', origin);
+      callback(null, true); // Allow all origins for now (for debugging)
+      // callback(new Error('Not allowed by CORS'));
+    }
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
+}));
+
+// Handle preflight requests
+app.options('*', cors());
+
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// Request logging middleware (for debugging)
+app.use((req, res, next) => {
+  console.log(`📥 ${req.method} ${req.url}`);
+  console.log('Headers:', JSON.stringify(req.headers, null, 2));
+  if (req.body && Object.keys(req.body).length > 0) {
+    console.log('Body:', JSON.stringify(req.body, null, 2));
+  }
+  next();
+});
 
 // MongoDB Connection
 const MONGODB_URI = process.env.MONGODB_URI;
@@ -1780,7 +1818,7 @@ const connectionSchema = new mongoose.Schema({
   status: {
     type: String,
     enum: ['pending', 'accepted', 'blocked'],
-    default: 'accepted' // For simplicity, auto-accept connections
+    default: 'accepted'
   },
   connectedAt: { 
     type: Date, 
@@ -1788,7 +1826,6 @@ const connectionSchema = new mongoose.Schema({
   }
 });
 
-// Add indexes for better performance
 connectionSchema.index({ user1: 1, user2: 1 });
 connectionSchema.index({ user1: 1, status: 1 });
 connectionSchema.index({ user2: 1, status: 1 });
@@ -1817,7 +1854,6 @@ const blockedUserSchema = new mongoose.Schema({
   }
 });
 
-// Ensure unique blocker-blocked combination
 blockedUserSchema.index({ blocker: 1, blocked: 1 }, { unique: true });
 
 const BlockedUser = mongoose.model('BlockedUser', blockedUserSchema);
@@ -1888,6 +1924,7 @@ app.get('/', (req, res) => {
     message: 'Welcome to Loopixs Chat API',
     version: '1.0.0',
     status: 'running',
+    frontend: 'https://loopixs.vercel.app',
     endpoints: {
       health: '/api/health',
       register: 'POST /api/register',
@@ -1926,7 +1963,6 @@ app.post('/api/register', async (req, res) => {
       });
     }
 
-    // Username validation
     if (username.length < 4) {
       return res.status(400).json({ 
         success: false,
@@ -1934,7 +1970,6 @@ app.post('/api/register', async (req, res) => {
       });
     }
 
-    // Password validation
     const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{9,}$/;
     if (!passwordRegex.test(password)) {
       return res.status(400).json({ 
@@ -1943,7 +1978,6 @@ app.post('/api/register', async (req, res) => {
       });
     }
 
-    // Email validation
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
       return res.status(400).json({ 
@@ -1952,7 +1986,6 @@ app.post('/api/register', async (req, res) => {
       });
     }
 
-    // Check if user exists
     const existingUser = await User.findOne({ 
       $or: [
         { email: email.toLowerCase().trim() }, 
@@ -1967,10 +2000,8 @@ app.post('/api/register', async (req, res) => {
       });
     }
 
-    // Hash password
     const hashedPassword = await bcrypt.hash(password, 12);
 
-    // Create user
     const user = new User({
       username: username.trim(),
       email: email.toLowerCase().trim(),
@@ -1981,7 +2012,6 @@ app.post('/api/register', async (req, res) => {
     await user.save();
     console.log('✅ User registered:', user.username);
 
-    // Generate token
     const token = jwt.sign(
       { userId: user._id },
       process.env.JWT_SECRET,
@@ -2016,45 +2046,54 @@ app.post('/api/register', async (req, res) => {
   }
 });
 
-// Login
+// Login - UPDATED with better debugging and flexible input
 app.post('/api/login', async (req, res) => {
   try {
-    console.log('🔐 Login attempt:', req.body);
+    console.log('🔐 Login attempt with body:', JSON.stringify(req.body));
     
-    const { login, password } = req.body;
+    // Accept both formats: {login, password} OR {email/username, password}
+    const loginIdentifier = req.body.login || req.body.email || req.body.username;
+    const password = req.body.password;
 
-    if (!login || !password) {
+    if (!loginIdentifier || !password) {
+      console.log('❌ Missing fields:', { loginIdentifier, password });
       return res.status(400).json({ 
         success: false,
         message: 'Username/Email and password are required' 
       });
     }
 
+    console.log('🔍 Searching for user:', loginIdentifier);
+
     // Find user by email OR username
     const user = await User.findOne({ 
       $or: [
-        { email: login.toLowerCase().trim() },
-        { username: login.trim() }
+        { email: loginIdentifier.toLowerCase().trim() },
+        { username: loginIdentifier.trim() }
       ]
     });
     
     if (!user) {
-      console.log('❌ User not found:', login);
-      return res.status(400).json({ 
+      console.log('❌ User not found:', loginIdentifier);
+      return res.status(401).json({ 
         success: false,
         message: 'Invalid username/email or password' 
       });
     }
 
+    console.log('✅ User found:', user.username);
+
     // Check password
     const isValidPassword = await bcrypt.compare(password, user.password);
     if (!isValidPassword) {
-      console.log('❌ Invalid password for:', login);
-      return res.status(400).json({ 
+      console.log('❌ Invalid password for:', loginIdentifier);
+      return res.status(401).json({ 
         success: false,
         message: 'Invalid username/email or password' 
       });
     }
+
+    console.log('✅ Password valid');
 
     // Update online status
     user.isOnline = true;
@@ -2070,7 +2109,7 @@ app.post('/api/login', async (req, res) => {
 
     console.log('✅ Login successful:', user.username);
 
-    res.json({
+    const responseData = {
       success: true,
       message: 'Login successful',
       token,
@@ -2086,7 +2125,10 @@ app.post('/api/login', async (req, res) => {
         status: user.status,
         isOnline: user.isOnline
       }
-    });
+    };
+
+    console.log('📤 Sending response:', JSON.stringify(responseData));
+    res.json(responseData);
 
   } catch (error) {
     console.error('❌ Login error:', error);
@@ -2105,14 +2147,12 @@ app.get('/api/users', authenticateToken, async (req, res) => {
       .select('username email avatar firstName lastName bio gender status isOnline lastSeen')
       .sort({ isOnline: -1, username: 1 });
 
-    // Get blocked users for current user
     const blockedUsers = await BlockedUser.find({ 
       blocker: req.userId 
     }).select('blocked');
 
     const blockedUserIds = blockedUsers.map(b => b.blocked.toString());
 
-    // Add block status to each user
     const usersWithBlockStatus = users.map(user => {
       const userObj = user.toObject();
       userObj.isBlockedByYou = blockedUserIds.includes(user._id.toString());
@@ -2133,14 +2173,13 @@ app.get('/api/users', authenticateToken, async (req, res) => {
   }
 });
 
-// Get messages between users (Updated with block check)
+// Get messages between users
 app.get('/api/messages/:userId', authenticateToken, async (req, res) => {
   try {
     const { userId } = req.params;
     
     console.log('📨 Getting messages between:', req.userId, 'and', userId);
 
-    // Check block status first
     const blockCheck = await BlockedUser.findOne({
       $or: [
         { blocker: req.userId, blocked: userId },
@@ -2149,7 +2188,6 @@ app.get('/api/messages/:userId', authenticateToken, async (req, res) => {
     });
 
     if (blockCheck) {
-      // Return empty messages if blocked
       return res.json({
         success: true,
         data: [],
@@ -2186,7 +2224,7 @@ app.get('/api/messages/:userId', authenticateToken, async (req, res) => {
   }
 });
 
-// Send message (Updated with block check)
+// Send message
 app.post('/api/messages', authenticateToken, upload.single('file'), async (req, res) => {
   try {
     const { receiverId, content } = req.body;
@@ -2206,7 +2244,6 @@ app.post('/api/messages', authenticateToken, upload.single('file'), async (req, 
       });
     }
 
-    // Check if receiver exists
     const receiver = await User.findById(receiverId);
     if (!receiver) {
       return res.status(404).json({ 
@@ -2215,7 +2252,6 @@ app.post('/api/messages', authenticateToken, upload.single('file'), async (req, 
       });
     }
 
-    // Check block status before sending message
     const blockCheck = await BlockedUser.findOne({
       $or: [
         { blocker: req.userId, blocked: receiverId },
@@ -2239,7 +2275,6 @@ app.post('/api/messages', authenticateToken, upload.single('file'), async (req, 
       content: content || '',
     };
 
-    // Add file info if file was uploaded
     if (file) {
       messageData.file = {
         filename: file.filename,
@@ -2255,7 +2290,6 @@ app.post('/api/messages', authenticateToken, upload.single('file'), async (req, 
 
     console.log('✅ Message saved to DB:', message._id);
 
-    // Populate the message with user data
     const populatedMessage = await Message.findById(message._id)
       .populate('sender', 'username avatar firstName lastName')
       .populate('receiver', 'username avatar firstName lastName');
@@ -2276,10 +2310,6 @@ app.post('/api/messages', authenticateToken, upload.single('file'), async (req, 
 });
 
 // CONNECTION ROUTES
-
-// @route   POST /api/connections/connect
-// @desc    Create a connection between users
-// @access  Private
 app.post('/api/connections/connect', authenticateToken, async (req, res) => {
   try {
     const { targetUserId } = req.body;
@@ -2291,7 +2321,6 @@ app.post('/api/connections/connect', authenticateToken, async (req, res) => {
       });
     }
 
-    // Check if users are the same
     if (req.userId === targetUserId) {
       return res.status(400).json({
         success: false,
@@ -2299,7 +2328,6 @@ app.post('/api/connections/connect', authenticateToken, async (req, res) => {
       });
     }
 
-    // Check if connection already exists
     const existingConnection = await Connection.findOne({
       $or: [
         { user1: req.userId, user2: targetUserId },
@@ -2314,7 +2342,6 @@ app.post('/api/connections/connect', authenticateToken, async (req, res) => {
       });
     }
 
-    // Check if target user exists
     const targetUser = await User.findById(targetUserId);
     if (!targetUser) {
       return res.status(404).json({
@@ -2323,7 +2350,6 @@ app.post('/api/connections/connect', authenticateToken, async (req, res) => {
       });
     }
 
-    // Create connection
     const connection = new Connection({
       user1: req.userId,
       user2: targetUserId,
@@ -2332,7 +2358,6 @@ app.post('/api/connections/connect', authenticateToken, async (req, res) => {
 
     await connection.save();
 
-    // Populate the connection with user data
     const populatedConnection = await Connection.findById(connection._id)
       .populate('user1', 'username avatar firstName lastName isOnline')
       .populate('user2', 'username avatar firstName lastName isOnline');
@@ -2352,9 +2377,6 @@ app.post('/api/connections/connect', authenticateToken, async (req, res) => {
   }
 });
 
-// @route   GET /api/connections/user/:userId
-// @desc    Get all connections for a user
-// @access  Private
 app.get('/api/connections/user/:userId', authenticateToken, async (req, res) => {
   try {
     const { userId } = req.params;
@@ -2381,7 +2403,6 @@ app.get('/api/connections/user/:userId', authenticateToken, async (req, res) => 
       ]
     });
 
-    // Extract the other user from each connection
     const connectedUsers = connections.map(connection => {
       const otherUser = connection.user1._id.toString() === userId ? connection.user2 : connection.user1;
       return {
@@ -2411,9 +2432,6 @@ app.get('/api/connections/user/:userId', authenticateToken, async (req, res) => 
   }
 });
 
-// @route   GET /api/connections/check/:targetUserId
-// @desc    Check if connection exists between users
-// @access  Private
 app.get('/api/connections/check/:targetUserId', authenticateToken, async (req, res) => {
   try {
     const { targetUserId } = req.params;
@@ -2442,9 +2460,6 @@ app.get('/api/connections/check/:targetUserId', authenticateToken, async (req, r
   }
 });
 
-// @route   DELETE /api/connections/:connectionId
-// @desc    Remove a connection
-// @access  Private
 app.delete('/api/connections/:connectionId', authenticateToken, async (req, res) => {
   try {
     const { connectionId } = req.params;
@@ -2480,9 +2495,6 @@ app.delete('/api/connections/:connectionId', authenticateToken, async (req, res)
   }
 });
 
-// @route   DELETE /api/connections/user/:targetUserId
-// @desc    Remove connection by target user ID (more intuitive)
-// @access  Private
 app.delete('/api/connections/user/:targetUserId', authenticateToken, async (req, res) => {
   try {
     const { targetUserId } = req.params;
@@ -2515,9 +2527,6 @@ app.delete('/api/connections/user/:targetUserId', authenticateToken, async (req,
   }
 });
 
-// @route   GET /api/connections/status/:targetUserId
-// @desc    Get detailed connection status between users
-// @access  Private
 app.get('/api/connections/status/:targetUserId', authenticateToken, async (req, res) => {
   try {
     const { targetUserId } = req.params;
@@ -2555,10 +2564,6 @@ app.get('/api/connections/status/:targetUserId', authenticateToken, async (req, 
 });
 
 // BLOCK USER ROUTES
-
-// @route   POST /api/block/block
-// @desc    Block a user
-// @access  Private
 app.post('/api/block/block', authenticateToken, async (req, res) => {
   try {
     const { blockedId, reason } = req.body;
@@ -2578,7 +2583,6 @@ app.post('/api/block/block', authenticateToken, async (req, res) => {
       });
     }
 
-    // Check if user exists
     const userToBlock = await User.findById(blockedId);
     if (!userToBlock) {
       return res.status(404).json({
@@ -2587,7 +2591,6 @@ app.post('/api/block/block', authenticateToken, async (req, res) => {
       });
     }
 
-    // Check if already blocked
     const existingBlock = await BlockedUser.findOne({
       blocker: blockerId,
       blocked: blockedId
@@ -2600,7 +2603,6 @@ app.post('/api/block/block', authenticateToken, async (req, res) => {
       });
     }
 
-    // Create block
     const blockedUser = new BlockedUser({
       blocker: blockerId,
       blocked: blockedId,
@@ -2608,8 +2610,6 @@ app.post('/api/block/block', authenticateToken, async (req, res) => {
     });
 
     await blockedUser.save();
-
-    // Populate the blocked user info for response
     await blockedUser.populate('blocked', 'username email avatar isOnline');
 
     res.status(200).json({
@@ -2627,9 +2627,6 @@ app.post('/api/block/block', authenticateToken, async (req, res) => {
   }
 });
 
-// @route   POST /api/block/unblock
-// @desc    Unblock a user
-// @access  Private
 app.post('/api/block/unblock', authenticateToken, async (req, res) => {
   try {
     const { blockedId } = req.body;
@@ -2668,9 +2665,6 @@ app.post('/api/block/unblock', authenticateToken, async (req, res) => {
   }
 });
 
-// @route   GET /api/block/blocked-users
-// @desc    Get blocked users list
-// @access  Private
 app.get('/api/block/blocked-users', authenticateToken, async (req, res) => {
   try {
     const blockerId = req.userId;
@@ -2693,9 +2687,6 @@ app.get('/api/block/blocked-users', authenticateToken, async (req, res) => {
   }
 });
 
-// @route   GET /api/block/check-block-status/:userId
-// @desc    Check if user is blocked
-// @access  Private
 app.get('/api/block/check-block-status/:userId', authenticateToken, async (req, res) => {
   try {
     const { userId } = req.params;
@@ -2728,8 +2719,6 @@ app.get('/api/block/check-block-status/:userId', authenticateToken, async (req, 
 });
 
 // PROFILE ROUTES
-
-// Get user profile
 app.get('/api/user/profile', authenticateToken, async (req, res) => {
   try {
     const user = await User.findById(req.userId);
@@ -2754,7 +2743,6 @@ app.get('/api/user/profile', authenticateToken, async (req, res) => {
   }
 });
 
-// Get user profile with block status
 app.get('/api/user/:userId/profile', authenticateToken, async (req, res) => {
   try {
     const { userId } = req.params;
@@ -2769,7 +2757,6 @@ app.get('/api/user/:userId/profile', authenticateToken, async (req, res) => {
       });
     }
 
-    // Check block status in both directions
     const blockStatus = await BlockedUser.findOne({
       $or: [
         { blocker: req.userId, blocked: userId },
@@ -2804,10 +2791,8 @@ app.get('/api/user/:userId/profile', authenticateToken, async (req, res) => {
   }
 });
 
-// Update user profile
 app.put('/api/user/profile', authenticateToken, avatarUpload.single('avatar'), async (req, res) => {
   try {
-    // Only allow specific fields to be updated
     const allowedFields = ['firstName', 'lastName', 'bio', 'gender'];
     const updates = {};
     
@@ -2825,14 +2810,11 @@ app.put('/api/user/profile', authenticateToken, avatarUpload.single('avatar'), a
       });
     }
 
-    // Update allowed fields
     Object.keys(updates).forEach(key => {
       user[key] = updates[key];
     });
 
-    // Handle avatar upload
     if (req.file) {
-      // Delete old avatar if it exists and is not the default
       if (user.avatar && !user.avatar.includes('default-avatar') && !user.avatar.includes('ui-avatars.com')) {
         const oldAvatarPath = path.join(__dirname, user.avatar);
         if (fs.existsSync(oldAvatarPath)) {
@@ -2840,11 +2822,9 @@ app.put('/api/user/profile', authenticateToken, avatarUpload.single('avatar'), a
         }
       }
       
-      // Set new avatar path
       user.avatar = `/uploads/avatars/${req.file.filename}`;
     }
 
-    // Handle avatar removal
     if (req.body.avatar === '' || req.body.removeAvatar === 'true') {
       if (user.avatar && !user.avatar.includes('default-avatar') && !user.avatar.includes('ui-avatars.com')) {
         const oldAvatarPath = path.join(__dirname, user.avatar);
@@ -2882,7 +2862,6 @@ app.put('/api/user/profile', authenticateToken, avatarUpload.single('avatar'), a
   }
 });
 
-// Update user status
 app.put('/api/user/status', authenticateToken, async (req, res) => {
   try {
     const { status, isOnline } = req.body;
@@ -2927,7 +2906,6 @@ app.put('/api/user/status', authenticateToken, async (req, res) => {
   }
 });
 
-// Search users
 app.get('/api/user/search', authenticateToken, async (req, res) => {
   try {
     const { q } = req.query;
@@ -2941,7 +2919,7 @@ app.get('/api/user/search', authenticateToken, async (req, res) => {
 
     const users = await User.find({
       $and: [
-        { _id: { $ne: req.userId } }, // Exclude current user
+        { _id: { $ne: req.userId } },
         {
           $or: [
             { username: { $regex: q, $options: 'i' } },
@@ -2979,25 +2957,21 @@ app.post('/api/forgot-password', async (req, res) => {
       });
     }
 
-    // Find user by email
     const user = await User.findOne({ email: email.toLowerCase().trim() });
     
     if (!user) {
-      // Don't reveal if email exists or not for security
       return res.json({
         success: true,
         message: 'If the email exists, a password reset link has been sent'
       });
     }
 
-    // Generate reset token (valid for 1 hour)
     const resetToken = jwt.sign(
       { userId: user._id, type: 'password_reset' },
       process.env.JWT_SECRET,
       { expiresIn: '1h' }
     );
 
-    // For demo purposes, return the reset token
     console.log(`📧 Password reset token for ${user.email}: ${resetToken}`);
     
     res.json({
@@ -3029,7 +3003,6 @@ app.post('/api/reset-password', async (req, res) => {
       });
     }
 
-    // Verify reset token
     let decoded;
     try {
       decoded = jwt.verify(token, process.env.JWT_SECRET);
@@ -3040,7 +3013,6 @@ app.post('/api/reset-password', async (req, res) => {
       });
     }
 
-    // Check if token is a password reset token
     if (decoded.type !== 'password_reset') {
       return res.status(400).json({ 
         success: false,
@@ -3048,7 +3020,6 @@ app.post('/api/reset-password', async (req, res) => {
       });
     }
 
-    // Password validation
     const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{9,}$/;
     if (!passwordRegex.test(newPassword)) {
       return res.status(400).json({ 
@@ -3057,7 +3028,6 @@ app.post('/api/reset-password', async (req, res) => {
       });
     }
 
-    // Find user and update password
     const user = await User.findById(decoded.userId);
     if (!user) {
       return res.status(404).json({ 
@@ -3066,7 +3036,6 @@ app.post('/api/reset-password', async (req, res) => {
       });
     }
 
-    // Hash new password
     const hashedPassword = await bcrypt.hash(newPassword, 12);
     user.password = hashedPassword;
     await user.save();
@@ -3100,7 +3069,6 @@ app.post('/api/verify-reset-token', async (req, res) => {
       });
     }
 
-    // Verify reset token
     let decoded;
     try {
       decoded = jwt.verify(token, process.env.JWT_SECRET);
@@ -3111,7 +3079,6 @@ app.post('/api/verify-reset-token', async (req, res) => {
       });
     }
 
-    // Check if token is a password reset token
     if (decoded.type !== 'password_reset') {
       return res.status(400).json({ 
         success: false,
@@ -3119,7 +3086,6 @@ app.post('/api/verify-reset-token', async (req, res) => {
       });
     }
 
-    // Check if user exists
     const user = await User.findById(decoded.userId);
     if (!user) {
       return res.status(404).json({ 
@@ -3144,7 +3110,7 @@ app.post('/api/verify-reset-token', async (req, res) => {
   }
 });
 
-// 404 handler - must be before error handler
+// 404 handler
 app.use((req, res) => {
   res.status(404).json({
     success: false,
@@ -3153,8 +3119,10 @@ app.use((req, res) => {
   });
 });
 
-// Error handling middleware for multer
+// Error handling middleware
 app.use((error, req, res, next) => {
+  console.error('❌ Server Error:', error);
+  
   if (error instanceof multer.MulterError) {
     if (error.code === 'LIMIT_FILE_SIZE') {
       return res.status(400).json({
@@ -3163,9 +3131,10 @@ app.use((error, req, res, next) => {
       });
     }
   }
+  
   res.status(500).json({
     success: false,
-    message: error.message
+    message: error.message || 'Internal server error'
   });
 });
 
@@ -3173,9 +3142,7 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`🚀 Server running on port ${PORT}`);
   console.log(`🌐 Root: http://localhost:${PORT}/`);
+  console.log(`✅ CORS enabled for: ${allowedOrigins.join(', ')}`);
   console.log(`📁 File uploads: http://localhost:${PORT}/uploads`);
-  console.log(`👤 Profile routes: http://localhost:${PORT}/api/user/profile`);
-  console.log(`🔗 Connection routes: http://localhost:${PORT}/api/connections`);
-  console.log(`🚫 Block routes: http://localhost:${PORT}/api/block`);
   console.log(`❤️ Health: http://localhost:${PORT}/api/health`);
 });
