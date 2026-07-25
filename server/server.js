@@ -1562,41 +1562,6 @@
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
@@ -1609,7 +1574,7 @@ const fs = require('fs');
 
 const app = express();
 
-// CORS Configuration - Allow your Vercel frontend
+// CORS Configuration for Vercel frontend
 const allowedOrigins = [
   'https://loopixs.vercel.app',
   'http://localhost:3000',
@@ -1619,15 +1584,12 @@ const allowedOrigins = [
 
 app.use(cors({
   origin: function (origin, callback) {
-    // Allow requests with no origin (like mobile apps or curl requests)
     if (!origin) return callback(null, true);
-    
     if (allowedOrigins.indexOf(origin) !== -1) {
       callback(null, true);
     } else {
-      console.log('❌ Blocked by CORS:', origin);
-      callback(null, true); // Allow all origins for now (for debugging)
-      // callback(new Error('Not allowed by CORS'));
+      console.log('⚠️ Allowing unknown origin:', origin);
+      callback(null, true);
     }
   },
   credentials: true,
@@ -1635,21 +1597,8 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 }));
 
-// Handle preflight requests
-app.options('*', cors());
-
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-
-// Request logging middleware (for debugging)
-app.use((req, res, next) => {
-  console.log(`📥 ${req.method} ${req.url}`);
-  console.log('Headers:', JSON.stringify(req.headers, null, 2));
-  if (req.body && Object.keys(req.body).length > 0) {
-    console.log('Body:', JSON.stringify(req.body, null, 2));
-  }
-  next();
-});
 
 // MongoDB Connection
 const MONGODB_URI = process.env.MONGODB_URI;
@@ -1687,7 +1636,6 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (req, file, cb) => {
-  // Allow images and videos
   if (file.mimetype.startsWith('image/') || file.mimetype.startsWith('video/')) {
     cb(null, true);
   } else {
@@ -1706,7 +1654,7 @@ const upload = multer({
 // Serve static files from uploads directory
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-// User Schema (Updated with profile fields)
+// User Schema
 const userSchema = new mongoose.Schema({
   username: { 
     type: String, 
@@ -1768,7 +1716,7 @@ const userSchema = new mongoose.Schema({
 
 const User = mongoose.model('User', userSchema);
 
-// Message Schema (Updated for files)
+// Message Schema
 const messageSchema = new mongoose.Schema({
   sender: { 
     type: mongoose.Schema.Types.ObjectId, 
@@ -1882,7 +1830,7 @@ const authenticateToken = (req, res, next) => {
   });
 };
 
-// Create uploads/avatars directory if it doesn't exist
+// Create uploads/avatars directory
 const avatarsDir = path.join(__dirname, 'uploads', 'avatars');
 if (!fs.existsSync(avatarsDir)) {
   fs.mkdirSync(avatarsDir, { recursive: true });
@@ -2046,26 +1994,21 @@ app.post('/api/register', async (req, res) => {
   }
 });
 
-// Login - UPDATED with better debugging and flexible input
+// Login - accepts {login, password} or {email, password} or {username, password}
 app.post('/api/login', async (req, res) => {
   try {
-    console.log('🔐 Login attempt with body:', JSON.stringify(req.body));
+    console.log('🔐 Login attempt:', req.body);
     
-    // Accept both formats: {login, password} OR {email/username, password}
     const loginIdentifier = req.body.login || req.body.email || req.body.username;
     const password = req.body.password;
 
     if (!loginIdentifier || !password) {
-      console.log('❌ Missing fields:', { loginIdentifier, password });
       return res.status(400).json({ 
         success: false,
         message: 'Username/Email and password are required' 
       });
     }
 
-    console.log('🔍 Searching for user:', loginIdentifier);
-
-    // Find user by email OR username
     const user = await User.findOne({ 
       $or: [
         { email: loginIdentifier.toLowerCase().trim() },
@@ -2081,9 +2024,6 @@ app.post('/api/login', async (req, res) => {
       });
     }
 
-    console.log('✅ User found:', user.username);
-
-    // Check password
     const isValidPassword = await bcrypt.compare(password, user.password);
     if (!isValidPassword) {
       console.log('❌ Invalid password for:', loginIdentifier);
@@ -2093,14 +2033,10 @@ app.post('/api/login', async (req, res) => {
       });
     }
 
-    console.log('✅ Password valid');
-
-    // Update online status
     user.isOnline = true;
     user.lastSeen = new Date();
     await user.save();
 
-    // Generate token
     const token = jwt.sign(
       { userId: user._id },
       process.env.JWT_SECRET,
@@ -2109,7 +2045,7 @@ app.post('/api/login', async (req, res) => {
 
     console.log('✅ Login successful:', user.username);
 
-    const responseData = {
+    res.json({
       success: true,
       message: 'Login successful',
       token,
@@ -2125,10 +2061,7 @@ app.post('/api/login', async (req, res) => {
         status: user.status,
         isOnline: user.isOnline
       }
-    };
-
-    console.log('📤 Sending response:', JSON.stringify(responseData));
-    res.json(responseData);
+    });
 
   } catch (error) {
     console.error('❌ Login error:', error);
@@ -2140,7 +2073,7 @@ app.post('/api/login', async (req, res) => {
   }
 });
 
-// Get all users (Updated with block status)
+// Get all users
 app.get('/api/users', authenticateToken, async (req, res) => {
   try {
     const users = await User.find({ _id: { $ne: req.userId } })
@@ -2173,7 +2106,7 @@ app.get('/api/users', authenticateToken, async (req, res) => {
   }
 });
 
-// Get messages between users
+// Get messages
 app.get('/api/messages/:userId', authenticateToken, async (req, res) => {
   try {
     const { userId } = req.params;
@@ -2310,22 +2243,17 @@ app.post('/api/messages', authenticateToken, upload.single('file'), async (req, 
 });
 
 // CONNECTION ROUTES
+
 app.post('/api/connections/connect', authenticateToken, async (req, res) => {
   try {
     const { targetUserId } = req.body;
 
     if (!targetUserId) {
-      return res.status(400).json({
-        success: false,
-        message: 'Target user ID is required'
-      });
+      return res.status(400).json({ success: false, message: 'Target user ID is required' });
     }
 
     if (req.userId === targetUserId) {
-      return res.status(400).json({
-        success: false,
-        message: 'Cannot connect with yourself'
-      });
+      return res.status(400).json({ success: false, message: 'Cannot connect with yourself' });
     }
 
     const existingConnection = await Connection.findOne({
@@ -2336,18 +2264,12 @@ app.post('/api/connections/connect', authenticateToken, async (req, res) => {
     });
 
     if (existingConnection) {
-      return res.status(400).json({
-        success: false,
-        message: 'Connection already exists'
-      });
+      return res.status(400).json({ success: false, message: 'Connection already exists' });
     }
 
     const targetUser = await User.findById(targetUserId);
     if (!targetUser) {
-      return res.status(404).json({
-        success: false,
-        message: 'Target user not found'
-      });
+      return res.status(404).json({ success: false, message: 'Target user not found' });
     }
 
     const connection = new Connection({
@@ -2370,10 +2292,7 @@ app.post('/api/connections/connect', authenticateToken, async (req, res) => {
 
   } catch (error) {
     console.error('Error creating connection:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -2415,20 +2334,12 @@ app.get('/api/connections/user/:userId', authenticateToken, async (req, res) => 
     res.json({
       success: true,
       data: connectedUsers,
-      pagination: {
-        page,
-        limit,
-        total,
-        pages: Math.ceil(total / limit)
-      }
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) }
     });
 
   } catch (error) {
     console.error('Error fetching connections:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -2445,18 +2356,12 @@ app.get('/api/connections/check/:targetUserId', authenticateToken, async (req, r
 
     res.json({
       success: true,
-      data: {
-        isConnected: !!connection,
-        connection: connection
-      }
+      data: { isConnected: !!connection, connection }
     });
 
   } catch (error) {
     console.error('Error checking connection:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -2466,32 +2371,19 @@ app.delete('/api/connections/:connectionId', authenticateToken, async (req, res)
 
     const connection = await Connection.findOne({
       _id: connectionId,
-      $or: [
-        { user1: req.userId },
-        { user2: req.userId }
-      ]
+      $or: [{ user1: req.userId }, { user2: req.userId }]
     });
 
     if (!connection) {
-      return res.status(404).json({
-        success: false,
-        message: 'Connection not found'
-      });
+      return res.status(404).json({ success: false, message: 'Connection not found' });
     }
 
     await Connection.findByIdAndDelete(connectionId);
-
-    res.json({
-      success: true,
-      message: 'Connection removed successfully'
-    });
+    res.json({ success: true, message: 'Connection removed successfully' });
 
   } catch (error) {
     console.error('Error removing connection:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -2507,23 +2399,14 @@ app.delete('/api/connections/user/:targetUserId', authenticateToken, async (req,
     });
 
     if (!connection) {
-      return res.status(404).json({
-        success: false,
-        message: 'Connection not found'
-      });
+      return res.status(404).json({ success: false, message: 'Connection not found' });
     }
 
-    res.json({
-      success: true,
-      message: 'Connection removed successfully'
-    });
+    res.json({ success: true, message: 'Connection removed successfully' });
 
   } catch (error) {
     console.error('Error removing connection:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -2540,90 +2423,51 @@ app.get('/api/connections/status/:targetUserId', authenticateToken, async (req, 
 
     let status = 'not_connected';
     if (connection) {
-      status = connection.status;
-      if (connection.status === 'accepted') {
-        status = 'connected';
-      }
+      status = connection.status === 'accepted' ? 'connected' : connection.status;
     }
 
-    res.json({
-      success: true,
-      data: {
-        status,
-        connection
-      }
-    });
+    res.json({ success: true, data: { status, connection } });
 
   } catch (error) {
     console.error('Error checking connection status:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
 // BLOCK USER ROUTES
+
 app.post('/api/block/block', authenticateToken, async (req, res) => {
   try {
     const { blockedId, reason } = req.body;
     const blockerId = req.userId;
 
     if (!blockedId) {
-      return res.status(400).json({
-        success: false,
-        message: 'Blocked user ID is required'
-      });
+      return res.status(400).json({ success: false, message: 'Blocked user ID is required' });
     }
 
     if (blockerId === blockedId) {
-      return res.status(400).json({
-        success: false,
-        message: 'You cannot block yourself'
-      });
+      return res.status(400).json({ success: false, message: 'You cannot block yourself' });
     }
 
     const userToBlock = await User.findById(blockedId);
     if (!userToBlock) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
+      return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    const existingBlock = await BlockedUser.findOne({
-      blocker: blockerId,
-      blocked: blockedId
-    });
-
+    const existingBlock = await BlockedUser.findOne({ blocker: blockerId, blocked: blockedId });
     if (existingBlock) {
-      return res.status(400).json({
-        success: false,
-        message: 'User is already blocked'
-      });
+      return res.status(400).json({ success: false, message: 'User is already blocked' });
     }
 
-    const blockedUser = new BlockedUser({
-      blocker: blockerId,
-      blocked: blockedId,
-      reason: reason || ''
-    });
-
+    const blockedUser = new BlockedUser({ blocker: blockerId, blocked: blockedId, reason: reason || '' });
     await blockedUser.save();
     await blockedUser.populate('blocked', 'username email avatar isOnline');
 
-    res.status(200).json({
-      success: true,
-      message: 'User blocked successfully',
-      data: blockedUser
-    });
+    res.status(200).json({ success: true, message: 'User blocked successfully', data: blockedUser });
 
   } catch (error) {
     console.error('Block user error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error while blocking user'
-    });
+    res.status(500).json({ success: false, message: 'Server error while blocking user' });
   }
 });
 
@@ -2633,57 +2477,34 @@ app.post('/api/block/unblock', authenticateToken, async (req, res) => {
     const blockerId = req.userId;
 
     if (!blockedId) {
-      return res.status(400).json({
-        success: false,
-        message: 'Blocked user ID is required'
-      });
+      return res.status(400).json({ success: false, message: 'Blocked user ID is required' });
     }
 
-    const result = await BlockedUser.findOneAndDelete({
-      blocker: blockerId,
-      blocked: blockedId
-    });
+    const result = await BlockedUser.findOneAndDelete({ blocker: blockerId, blocked: blockedId });
 
     if (!result) {
-      return res.status(404).json({
-        success: false,
-        message: 'User is not blocked'
-      });
+      return res.status(404).json({ success: false, message: 'User is not blocked' });
     }
 
-    res.status(200).json({
-      success: true,
-      message: 'User unblocked successfully'
-    });
+    res.status(200).json({ success: true, message: 'User unblocked successfully' });
 
   } catch (error) {
     console.error('Unblock user error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error while unblocking user'
-    });
+    res.status(500).json({ success: false, message: 'Server error while unblocking user' });
   }
 });
 
 app.get('/api/block/blocked-users', authenticateToken, async (req, res) => {
   try {
-    const blockerId = req.userId;
-
-    const blockedUsers = await BlockedUser.find({ blocker: blockerId })
+    const blockedUsers = await BlockedUser.find({ blocker: req.userId })
       .populate('blocked', 'username email avatar firstName lastName isOnline lastSeen status')
       .sort({ createdAt: -1 });
 
-    res.status(200).json({
-      success: true,
-      data: blockedUsers
-    });
+    res.status(200).json({ success: true, data: blockedUsers });
 
   } catch (error) {
     console.error('Get blocked users error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error while fetching blocked users'
-    });
+    res.status(500).json({ success: false, message: 'Server error while fetching blocked users' });
   }
 });
 
@@ -2704,42 +2525,28 @@ app.get('/api/block/check-block-status/:userId', authenticateToken, async (req, 
       data: {
         isBlocked: !!isBlocked,
         direction: isBlocked ? 
-          (isBlocked.blocker.toString() === currentUserId ? 'you_blocked' : 'they_blocked') 
-          : null
+          (isBlocked.blocker.toString() === currentUserId ? 'you_blocked' : 'they_blocked') : null
       }
     });
 
   } catch (error) {
     console.error('Check block status error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error while checking block status'
-    });
+    res.status(500).json({ success: false, message: 'Server error while checking block status' });
   }
 });
 
 // PROFILE ROUTES
+
 app.get('/api/user/profile', authenticateToken, async (req, res) => {
   try {
     const user = await User.findById(req.userId);
-    
     if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
+      return res.status(404).json({ success: false, message: 'User not found' });
     }
-
-    res.json({
-      success: true,
-      data: user
-    });
+    res.json({ success: true, data: user });
   } catch (error) {
     console.error('❌ Get profile error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -2751,10 +2558,7 @@ app.get('/api/user/:userId/profile', authenticateToken, async (req, res) => {
       .select('username email avatar firstName lastName bio gender status isOnline lastSeen');
     
     if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
+      return res.status(404).json({ success: false, message: 'User not found' });
     }
 
     const blockStatus = await BlockedUser.findOne({
@@ -2768,26 +2572,16 @@ app.get('/api/user/:userId/profile', authenticateToken, async (req, res) => {
     if (blockStatus) {
       userData.blockStatus = {
         isBlocked: true,
-        direction: blockStatus.blocker.toString() === req.userId ? 
-          'you_blocked' : 'they_blocked'
+        direction: blockStatus.blocker.toString() === req.userId ? 'you_blocked' : 'they_blocked'
       };
     } else {
-      userData.blockStatus = {
-        isBlocked: false,
-        direction: null
-      };
+      userData.blockStatus = { isBlocked: false, direction: null };
     }
 
-    res.json({
-      success: true,
-      data: userData
-    });
+    res.json({ success: true, data: userData });
   } catch (error) {
     console.error('❌ Get user profile error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -2804,10 +2598,7 @@ app.put('/api/user/profile', authenticateToken, avatarUpload.single('avatar'), a
 
     const user = await User.findById(req.userId);
     if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
+      return res.status(404).json({ success: false, message: 'User not found' });
     }
 
     Object.keys(updates).forEach(key => {
@@ -2821,7 +2612,6 @@ app.put('/api/user/profile', authenticateToken, avatarUpload.single('avatar'), a
           fs.unlinkSync(oldAvatarPath);
         }
       }
-      
       user.avatar = `/uploads/avatars/${req.file.filename}`;
     }
 
@@ -2836,29 +2626,14 @@ app.put('/api/user/profile', authenticateToken, avatarUpload.single('avatar'), a
     }
 
     await user.save();
-
-    res.json({
-      success: true,
-      message: 'Profile updated successfully',
-      data: user
-    });
+    res.json({ success: true, message: 'Profile updated successfully', data: user });
 
   } catch (error) {
     console.error('❌ Update profile error:', error);
-    
-    if (error instanceof multer.MulterError) {
-      if (error.code === 'LIMIT_FILE_SIZE') {
-        return res.status(400).json({
-          success: false,
-          message: 'File too large. Maximum size is 2MB.'
-        });
-      }
+    if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+      return res.status(400).json({ success: false, message: 'File too large. Maximum size is 2MB.' });
     }
-
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -2868,41 +2643,25 @@ app.put('/api/user/status', authenticateToken, async (req, res) => {
 
     const user = await User.findById(req.userId);
     if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
+      return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    if (status) {
-      user.status = status;
-    }
-
+    if (status) user.status = status;
     if (isOnline !== undefined) {
       user.isOnline = isOnline;
-      if (!isOnline) {
-        user.lastSeen = new Date();
-      }
+      if (!isOnline) user.lastSeen = new Date();
     }
 
     await user.save();
-
     res.json({
       success: true,
       message: 'Status updated successfully',
-      data: {
-        status: user.status,
-        isOnline: user.isOnline,
-        lastSeen: user.lastSeen
-      }
+      data: { status: user.status, isOnline: user.isOnline, lastSeen: user.lastSeen }
     });
 
   } catch (error) {
     console.error('❌ Update status error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -2911,10 +2670,7 @@ app.get('/api/user/search', authenticateToken, async (req, res) => {
     const { q } = req.query;
     
     if (!q || q.trim() === '') {
-      return res.json({
-        success: true,
-        data: []
-      });
+      return res.json({ success: true, data: [] });
     }
 
     const users = await User.find({
@@ -2931,17 +2687,10 @@ app.get('/api/user/search', authenticateToken, async (req, res) => {
       ]
     }).select('username email avatar firstName lastName status isOnline');
 
-    res.json({
-      success: true,
-      data: users
-    });
-
+    res.json({ success: true, data: users });
   } catch (error) {
     console.error('❌ Search users error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -2949,21 +2698,11 @@ app.get('/api/user/search', authenticateToken, async (req, res) => {
 app.post('/api/forgot-password', async (req, res) => {
   try {
     const { email } = req.body;
-
-    if (!email) {
-      return res.status(400).json({ 
-        success: false,
-        message: 'Email is required' 
-      });
-    }
+    if (!email) return res.status(400).json({ success: false, message: 'Email is required' });
 
     const user = await User.findOne({ email: email.toLowerCase().trim() });
-    
     if (!user) {
-      return res.json({
-        success: true,
-        message: 'If the email exists, a password reset link has been sent'
-      });
+      return res.json({ success: true, message: 'If the email exists, a password reset link has been sent' });
     }
 
     const resetToken = jwt.sign(
@@ -2977,17 +2716,13 @@ app.post('/api/forgot-password', async (req, res) => {
     res.json({
       success: true,
       message: 'If the email exists, a password reset link has been sent',
-      resetToken: resetToken,
+      resetToken,
       demoNote: 'In production, this token would be sent via email'
     });
 
   } catch (error) {
     console.error('❌ Forgot password error:', error);
-    res.status(500).json({ 
-      success: false,
-      message: 'Server error during password reset request',
-      error: error.message 
-    });
+    res.status(500).json({ success: false, message: 'Server error during password reset request', error: error.message });
   }
 });
 
@@ -2995,65 +2730,40 @@ app.post('/api/forgot-password', async (req, res) => {
 app.post('/api/reset-password', async (req, res) => {
   try {
     const { token, newPassword } = req.body;
-
-    if (!token || !newPassword) {
-      return res.status(400).json({ 
-        success: false,
-        message: 'Token and new password are required' 
-      });
-    }
+    if (!token || !newPassword) return res.status(400).json({ success: false, message: 'Token and new password are required' });
 
     let decoded;
     try {
       decoded = jwt.verify(token, process.env.JWT_SECRET);
     } catch (error) {
-      return res.status(400).json({ 
-        success: false,
-        message: 'Invalid or expired reset token' 
-      });
+      return res.status(400).json({ success: false, message: 'Invalid or expired reset token' });
     }
 
     if (decoded.type !== 'password_reset') {
-      return res.status(400).json({ 
-        success: false,
-        message: 'Invalid reset token' 
-      });
+      return res.status(400).json({ success: false, message: 'Invalid reset token' });
     }
 
     const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{9,}$/;
     if (!passwordRegex.test(newPassword)) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        message: 'Password must be at least 9 characters long, contain at least one uppercase letter, one lowercase letter, and one number' 
+        message: 'Password must be at least 9 characters long, contain at least one uppercase letter, one lowercase letter, and one number'
       });
     }
 
     const user = await User.findById(decoded.userId);
-    if (!user) {
-      return res.status(404).json({ 
-        success: false,
-        message: 'User not found' 
-      });
-    }
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
     user.password = hashedPassword;
     await user.save();
 
     console.log(`✅ Password reset successful for user: ${user.email}`);
-
-    res.json({
-      success: true,
-      message: 'Password has been reset successfully'
-    });
+    res.json({ success: true, message: 'Password has been reset successfully' });
 
   } catch (error) {
     console.error('❌ Reset password error:', error);
-    res.status(500).json({ 
-      success: false,
-      message: 'Server error during password reset',
-      error: error.message 
-    });
+    res.status(500).json({ success: false, message: 'Server error during password reset', error: error.message });
   }
 });
 
@@ -3061,52 +2771,27 @@ app.post('/api/reset-password', async (req, res) => {
 app.post('/api/verify-reset-token', async (req, res) => {
   try {
     const { token } = req.body;
-
-    if (!token) {
-      return res.status(400).json({ 
-        success: false,
-        message: 'Token is required' 
-      });
-    }
+    if (!token) return res.status(400).json({ success: false, message: 'Token is required' });
 
     let decoded;
     try {
       decoded = jwt.verify(token, process.env.JWT_SECRET);
     } catch (error) {
-      return res.status(400).json({ 
-        success: false,
-        message: 'Invalid or expired reset token' 
-      });
+      return res.status(400).json({ success: false, message: 'Invalid or expired reset token' });
     }
 
     if (decoded.type !== 'password_reset') {
-      return res.status(400).json({ 
-        success: false,
-        message: 'Invalid reset token' 
-      });
+      return res.status(400).json({ success: false, message: 'Invalid reset token' });
     }
 
     const user = await User.findById(decoded.userId);
-    if (!user) {
-      return res.status(404).json({ 
-        success: false,
-        message: 'User not found' 
-      });
-    }
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
 
-    res.json({
-      success: true,
-      message: 'Reset token is valid',
-      email: user.email
-    });
+    res.json({ success: true, message: 'Reset token is valid', email: user.email });
 
   } catch (error) {
     console.error('❌ Verify token error:', error);
-    res.status(500).json({ 
-      success: false,
-      message: 'Server error during token verification',
-      error: error.message 
-    });
+    res.status(500).json({ success: false, message: 'Server error during token verification', error: error.message });
   }
 });
 
@@ -3122,20 +2807,12 @@ app.use((req, res) => {
 // Error handling middleware
 app.use((error, req, res, next) => {
   console.error('❌ Server Error:', error);
-  
   if (error instanceof multer.MulterError) {
     if (error.code === 'LIMIT_FILE_SIZE') {
-      return res.status(400).json({
-        success: false,
-        message: 'File too large. Maximum size is 50MB.'
-      });
+      return res.status(400).json({ success: false, message: 'File too large. Maximum size is 50MB.' });
     }
   }
-  
-  res.status(500).json({
-    success: false,
-    message: error.message || 'Internal server error'
-  });
+  res.status(500).json({ success: false, message: error.message });
 });
 
 const PORT = process.env.PORT || 5000;
@@ -3143,6 +2820,5 @@ app.listen(PORT, () => {
   console.log(`🚀 Server running on port ${PORT}`);
   console.log(`🌐 Root: http://localhost:${PORT}/`);
   console.log(`✅ CORS enabled for: ${allowedOrigins.join(', ')}`);
-  console.log(`📁 File uploads: http://localhost:${PORT}/uploads`);
   console.log(`❤️ Health: http://localhost:${PORT}/api/health`);
 });
